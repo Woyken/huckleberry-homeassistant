@@ -1,8 +1,10 @@
 {
   "domain": "huckleberry",
   "name": "Huckleberry",
+  "categories": ["health_wellbeing"],
   "codeowners": ["@Woyken"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "documentation": "https://github.com/Woyken/huckleberry-homeassistant",
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/Woyken/huckleberry-homeassistant/issues",
