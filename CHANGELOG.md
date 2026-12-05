@@ -4,6 +4,13 @@ All notable changes to the Huckleberry integration are recorded in this file. Fr
 
 <!-- towncrier release notes start -->
 
+# Huckleberry 0.6.2 (2026-12-05)
+
+## Other
+
+- #119
+
+
 # Huckleberry 0.6.1 (2026-11-17)
 
 ## Fixed
