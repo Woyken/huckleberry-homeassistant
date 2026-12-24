@@ -9,16 +9,23 @@ from datetime import UTC, datetime, timedelta
 from typing import Final, Literal, TypedDict, cast, get_args
 
 import voluptuous as vol
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
+from google.api_core.exceptions import GoogleAPICallError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICE_ID, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    ServiceValidationError,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from huckleberry_api import HuckleberryAPI
@@ -46,17 +53,63 @@ from huckleberry_api.firebase_types import (
 )
 from huckleberry_api.models import SolidsFoodReference
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    LEGACY_CHILDREN_SENSOR_UNIQUE_ID,
+    children_sensor_unique_id,
+)
 from .models import HuckleberryChildProfile, HuckleberryChildState
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: Final[list[Platform]] = [Platform.SWITCH, Platform.SENSOR, Platform.CALENDAR]
+PLATFORMS: Final[list[Platform]] = [
+    Platform.IMAGE,
+    Platform.SWITCH,
+    Platform.SENSOR,
+    Platform.CALENDAR,
+]
+_DEVICE_ID_SCHEMA: Final = vol.All(
+    cv.ensure_list,
+    [cv.string],
+    vol.Length(min=1, max=1),
+)
 SERVICE_CHILD_SCHEMA: Final = vol.Schema(
     {
-        vol.Required(CONF_DEVICE_ID): cv.string,
+        vol.Required(CONF_DEVICE_ID): _DEVICE_ID_SCHEMA,
     }
 )
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+def _is_auth_error(err: Exception) -> bool:
+    """Return True when the error means the stored credentials were rejected."""
+    if isinstance(err, ClientResponseError):
+        return err.status in (400, 401, 403)
+    if isinstance(err, GoogleAPICallError):
+        return err.code in (401, 403)
+    return False
+
+
+def _is_retryable_error(err: Exception) -> bool:
+    """Return True when the error is worth retrying later."""
+    if isinstance(err, ClientResponseError):
+        return err.status in (408, 429) or err.status >= 500
+    if isinstance(err, GoogleAPICallError):
+        return err.code in (408, 429, 500, 502, 503, 504)
+    return isinstance(err, (TimeoutError, ClientError))
+
+
+def _setup_error(
+    err: Exception,
+) -> ConfigEntryAuthFailed | ConfigEntryError | ConfigEntryNotReady | None:
+    """Map an API error during setup to a Home Assistant config-entry error."""
+    if _is_auth_error(err):
+        return ConfigEntryAuthFailed("Huckleberry rejected the stored credentials")
+    if _is_retryable_error(err):
+        return ConfigEntryNotReady(f"Unable to connect to Huckleberry: {err}")
+    if isinstance(err, (ClientResponseError, GoogleAPICallError)):
+        return ConfigEntryError(f"Huckleberry rejected the request: {err}")
+    return None
 FEED_SIDE_OPTIONS: Final[tuple[str, ...]] = tuple(
     side for side in get_args(FeedSide) if side != "none"
 )
@@ -167,27 +220,97 @@ async def _async_prune_orphaned_child_registry_entries(
         device_registry.async_remove_device(device.id)
 
 
-def _get_child_uid_from_call(
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate old config entries."""
+    if entry.version > 2:
+        return False
+
+    if entry.version == 1:
+        entity_registry = er.async_get(hass)
+        new_unique_id = children_sensor_unique_id(entry.entry_id)
+        for entity_entry in er.async_entries_for_config_entry(
+            entity_registry, entry.entry_id
+        ):
+            if (
+                entity_entry.platform == DOMAIN
+                and entity_entry.domain == "sensor"
+                and entity_entry.unique_id == LEGACY_CHILDREN_SENSOR_UNIQUE_ID
+            ):
+                entity_registry.async_update_entity(
+                    entity_entry.entity_id,
+                    new_unique_id=new_unique_id,
+                )
+
+        device_registry = dr.async_get(hass)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
+            if (
+                any(domain == DOMAIN for domain, _ in device.identifiers)
+                and device.configuration_url is not None
+            ):
+                device_registry.async_update_device(
+                    device.id,
+                    configuration_url=None,
+                )
+
+        hass.config_entries.async_update_entry(entry, version=2)
+
+    return True
+
+
+def _resolve_service_target(
     hass: HomeAssistant,
     call: ServiceCall,
-) -> str:
-    """Extract the child UID from service call data.
+) -> tuple[str, HuckleberryEntryData]:
+    """Resolve a service call device to its child and loaded config entry."""
+    device_ids = call.data.get(CONF_DEVICE_ID)
+    if isinstance(device_ids, str):
+        device_ids = [device_ids]
+    if not isinstance(device_ids, list) or len(device_ids) != 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_child_device",
+        )
 
-    Raises ServiceValidationError when the device_id cannot be resolved to a child.
-    """
-    device_id = call.data.get(CONF_DEVICE_ID)
-    if isinstance(device_id, str):
-        device_registry = dr.async_get(hass)
-        device = device_registry.async_get(device_id)
-        if device is not None:
-            for identifier_domain, identifier_value in device.identifiers:
-                if identifier_domain == DOMAIN:
-                    return identifier_value
+    device = dr.async_get(hass).async_get(device_ids[0])
+    if device is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_child_device",
+        )
 
-    raise ServiceValidationError(
-        translation_domain=DOMAIN,
-        translation_key="invalid_child_device",
+    child_uid = next(
+        (
+            identifier_value
+            for identifier_domain, identifier_value in device.identifiers
+            if identifier_domain == DOMAIN
+        ),
+        None,
     )
+    if child_uid is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_child_device",
+        )
+
+    domain_data = cast(
+        dict[str, HuckleberryEntryData],
+        hass.data.get(DOMAIN, {}),
+    )
+    matches = [
+        entry_data
+        for entry_id in device.config_entries
+        if (entry_data := domain_data.get(entry_id)) is not None
+        and any(child.uid == child_uid for child in entry_data["children"])
+    ]
+    if len(matches) != 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_child_device",
+        )
+
+    return child_uid, matches[0]
 
 
 def _string_value(value: object) -> str | None:
@@ -509,7 +632,7 @@ _SOLIDS_FIELDS: Final[dict[object, object]] = {
 
 def _service_schema(*field_groups: dict[object, object]) -> vol.Schema:
     """Build a service schema with the shared child target field."""
-    schema: dict[object, object] = {vol.Required(CONF_DEVICE_ID): cv.string}
+    schema: dict[object, object] = {vol.Required(CONF_DEVICE_ID): _DEVICE_ID_SCHEMA}
     for fields in field_groups:
         schema.update(fields)
     return vol.Schema(schema)
@@ -532,53 +655,12 @@ SERVICE_LOG_ACTIVITY_SCHEMA: Final = _service_schema(_ACTIVITY_FIELDS, _START_TI
 SERVICE_LOG_SOLIDS_SCHEMA: Final = _service_schema(_SOLIDS_FIELDS, _START_TIME_FIELDS)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Huckleberry from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
-    api = HuckleberryAPI(
-        email=entry.data["email"],
-        password=entry.data["password"],
-        timezone=str(hass.config.time_zone),
-        websession=async_get_clientsession(hass),
-    )
-
-    try:
-        await api.authenticate()
-        children = await _async_load_children(api)
-    except ClientError as err:
-        _LOGGER.error("Failed to authenticate with Huckleberry: %s", err)
-        return False
-    except Exception as err:
-        _LOGGER.error("Failed to initialize Huckleberry API: %s", err)
-        return False
-
-    await _async_prune_orphaned_child_registry_entries(hass, entry, children)
-
-    if not children:
-        _LOGGER.error("No children found in Huckleberry account")
-        return False
-
-    coordinator = HuckleberryDataUpdateCoordinator(hass, api, children)
-    await coordinator.async_config_entry_first_refresh()
-    await coordinator.async_setup_listeners()
-
-    entry_data: HuckleberryEntryData = {
-        "api": api,
-        "coordinator": coordinator,
-        "children": children,
-    }
-    hass.data[DOMAIN][entry.entry_id] = entry_data
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    entry_data = cast(HuckleberryEntryData, hass.data[DOMAIN][entry.entry_id])
-    api_client = entry_data["api"]
-
-    def _target_child(call: ServiceCall) -> str:
-        return _get_child_uid_from_call(hass, call)
+def _register_services(hass: HomeAssistant) -> None:
+    """Register Huckleberry services once for all config entries."""
 
     async def handle_start_sleep(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -587,7 +669,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         try:
             await api_client.start_sleep(
-                _target_child(call),
+                child_uid,
                 start_time=start_time,
             )
         except ValueError as err:
@@ -598,16 +680,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ) from err
 
     async def handle_pause_sleep(call: ServiceCall) -> None:
-        await api_client.pause_sleep(_target_child(call))
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        await api_client.pause_sleep(child_uid)
 
     async def handle_resume_sleep(call: ServiceCall) -> None:
-        await api_client.resume_sleep(_target_child(call))
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        await api_client.resume_sleep(child_uid)
 
     async def handle_cancel_sleep(call: ServiceCall) -> None:
-        await api_client.cancel_sleep(_target_child(call))
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        await api_client.cancel_sleep(child_uid)
 
     async def handle_complete_sleep(call: ServiceCall) -> None:
-        child_uid = _target_child(call)
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         end_time = _local_datetime_value(call.data.get("end_time"))
         now = dt_util.now()
@@ -658,6 +747,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ) from err
 
     async def handle_log_sleep(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         # Naive times are wall-clock times in the configured time zone. The API
         # calls timestamp(), which would read a naive value in the host's zone.
         start_time = dt_util.as_local(cast(datetime, call.data["start_time"]))
@@ -674,13 +765,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         notes = _string_value(call.data.get("notes"))
         await api_client.log_sleep(
-            _target_child(call),
+            child_uid,
             start_time=start_time,
             end_time=end_time,
             details=FirebaseSleepDetails(notes=notes) if notes else None,
         )
 
     async def handle_start_nursing(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -689,7 +782,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         try:
             await api_client.start_nursing(
-                _target_child(call),
+                child_uid,
                 _feed_side_value(call.data.get("side"), default="left") or "left",
                 start_time=start_time,
             )
@@ -701,21 +794,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ) from err
 
     async def handle_pause_nursing(call: ServiceCall) -> None:
-        await api_client.pause_nursing(_target_child(call))
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        await api_client.pause_nursing(child_uid)
 
     async def handle_resume_nursing(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         await api_client.resume_nursing(
-            _target_child(call),
+            child_uid,
             _feed_side_value(call.data.get("side")),
         )
 
     async def handle_switch_nursing_side(call: ServiceCall) -> None:
-        await api_client.switch_nursing_side(_target_child(call))
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        await api_client.switch_nursing_side(child_uid)
 
     async def handle_cancel_nursing(call: ServiceCall) -> None:
-        await api_client.cancel_nursing(_target_child(call))
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        await api_client.cancel_nursing(child_uid)
 
     async def handle_complete_nursing(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         end_time = _local_datetime_value(call.data.get("end_time"))
         now = dt_util.now()
@@ -740,7 +843,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         try:
             await api_client.complete_nursing(
-                _target_child(call),
+                child_uid,
                 start_time=start_time,
                 end_time=end_time,
             )
@@ -752,6 +855,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ) from err
 
     async def handle_log_diaper_pee(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -759,7 +864,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_diaper(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="pee",
             pee_amount=_diaper_amount_value(call.data.get("pee_amount")),
@@ -768,6 +873,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_diaper_poo(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -775,7 +882,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_diaper(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="poo",
             poo_amount=_diaper_amount_value(call.data.get("poo_amount")),
@@ -786,6 +893,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_diaper_both(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -793,7 +902,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_diaper(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="both",
             pee_amount=_diaper_amount_value(call.data.get("pee_amount")),
@@ -805,6 +914,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_diaper_dry(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -812,7 +923,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_diaper(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="dry",
             diaper_rash=bool(call.data.get("diaper_rash", False)),
@@ -820,6 +931,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_potty_pee(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -827,7 +940,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_potty(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="pee",
             pee_amount=_diaper_amount_value(call.data.get("pee_amount")),
@@ -836,6 +949,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_potty_poo(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -843,7 +958,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_potty(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="poo",
             poo_amount=_diaper_amount_value(call.data.get("poo_amount")),
@@ -854,6 +969,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_potty_both(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -861,7 +978,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_potty(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="both",
             pee_amount=_diaper_amount_value(call.data.get("pee_amount")),
@@ -873,6 +990,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_potty_dry(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -880,7 +999,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_potty(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             mode="dry",
             how_it_happened="satButDry",
@@ -888,6 +1007,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_growth(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        coordinator = entry_data["coordinator"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -895,7 +1017,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_growth(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             weight=cast(float | None, call.data.get("weight")),
             height=cast(float | None, call.data.get("height")),
@@ -905,6 +1027,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_request_refresh()
 
     async def handle_log_temperature(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -912,7 +1036,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_temperature_start_time",
             )
         await api_client.log_temperature(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             amount=cast(float, call.data["amount"]),
             units=_temperature_units_value(call.data.get("units")),
@@ -920,13 +1044,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_medication(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_event_start_time",
             )
-        child_uid = _target_child(call)
         medicine_type = await _async_resolve_medicine_type(
             api_client,
             child_uid,
@@ -942,6 +1067,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_bottle(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -949,7 +1076,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_bottle(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             amount=cast(float, call.data["amount"]),
             bottle_type=_api_bottle_type(_string_value(call.data.get("bottle_type"))),
@@ -958,6 +1085,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_pump(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -968,7 +1097,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         duration_unit = _string_value(call.data.get("duration_unit")) or "minutes"
         duration_seconds = duration_value * 60 if duration_unit == "minutes" else duration_value
         await api_client.log_pump(
-            _target_child(call),
+            child_uid,
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             total_amount=cast(float, call.data["total_amount"]),
             duration=duration_seconds,
@@ -976,6 +1105,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_activity(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
@@ -983,7 +1114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 translation_key="invalid_event_start_time",
             )
         await api_client.log_activity(
-            _target_child(call),
+            child_uid,
             mode=cast(ActivityMode, call.data["mode"]),
             start_time=dt_util.as_local(start_time) if start_time is not None else dt_util.now(),
             duration=cast(float | None, call.data.get("duration")),
@@ -991,13 +1122,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     async def handle_log_solids(call: ServiceCall) -> None:
+        child_uid, entry_data = _resolve_service_target(hass, call)
+        api_client = entry_data["api"]
+        coordinator = entry_data["coordinator"]
         start_time = _local_datetime_value(call.data.get("start_time"))
         if start_time is not None and _utc_datetime(start_time) > _utc_datetime(dt_util.now()):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_event_start_time",
             )
-        child_uid = _target_child(call)
         food_names = _solids_food_list(call.data.get("foods"))
         food_refs = await _async_resolve_solids_food_references(
             api_client,
@@ -1105,18 +1238,64 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         schema=SERVICE_LOG_SOLIDS_SCHEMA,
     )
 
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up Huckleberry services."""
+    _register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up Huckleberry from a config entry."""
+    hass.data.setdefault(DOMAIN, {})
+
+    api = HuckleberryAPI(
+        email=entry.data["email"],
+        password=entry.data["password"],
+        timezone=str(hass.config.time_zone),
+        websession=async_get_clientsession(hass),
+    )
+
+    try:
+        await api.authenticate()
+        children = await _async_load_children(api)
+    except Exception as err:
+        await _async_close_api_firestore_clients(api)
+        if (mapped := _setup_error(err)) is not None:
+            raise mapped from err
+        raise
+
+    await _async_prune_orphaned_child_registry_entries(hass, entry, children)
+
+    if not children:
+        await _async_close_api_firestore_clients(api)
+        raise ConfigEntryError("No children found in Huckleberry account")
+
+    coordinator = HuckleberryDataUpdateCoordinator(hass, api, children, entry)
+    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_setup_listeners()
+    except Exception as err:
+        if (mapped := _setup_error(err)) is not None:
+            raise mapped from err
+        raise
+
+    entry_data: HuckleberryEntryData = {
+        "api": api,
+        "coordinator": coordinator,
+        "children": children,
+    }
+    hass.data[DOMAIN][entry.entry_id] = entry_data
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    if entry.entry_id in hass.data[DOMAIN]:
-        coordinator = cast(HuckleberryEntryData, hass.data[DOMAIN][entry.entry_id]).get("coordinator")
-        if isinstance(coordinator, HuckleberryDataUpdateCoordinator):
-            await coordinator.async_shutdown()
-
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
+        hass.data[DOMAIN].pop(entry.entry_id, None)
 
     return unload_ok
 
@@ -1129,6 +1308,7 @@ class HuckleberryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Huckleber
         hass: HomeAssistant,
         api: HuckleberryAPI,
         children: list[HuckleberryChildProfile],
+        entry: ConfigEntry,
     ) -> None:
         self.api = api
         self.children = children
@@ -1139,6 +1319,7 @@ class HuckleberryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Huckleber
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=60),
         )
@@ -1186,13 +1367,27 @@ class HuckleberryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Huckleber
 
     async def _async_update_data(self) -> dict[str, HuckleberryChildState]:
         """Refresh auth/session state while listeners provide live data."""
-        await self.api.ensure_session()
+        try:
+            await self.api.ensure_session()
+        except Exception as err:
+            if _is_auth_error(err):
+                raise ConfigEntryAuthFailed(
+                    "Huckleberry rejected the stored credentials"
+                ) from err
+            if _is_retryable_error(err):
+                raise UpdateFailed(f"Unable to connect to Huckleberry: {err}") from err
+            raise
         return dict(self._realtime_data)
 
     async def async_shutdown(self) -> None:
         """Shutdown coordinator and stop active listeners."""
+        await super().async_shutdown()
+        listener_client = getattr(self.api, "_listener_client", None)
         await self.api.stop_all_listeners()
-        await _async_close_api_firestore_clients(self.api)
+        await _async_close_api_firestore_clients(
+            self.api,
+            listener_client=listener_client,
+        )
 
     def get_state(self, child_uid: str) -> HuckleberryChildState | None:
         """Return the tracked state for a child."""
@@ -1233,7 +1428,11 @@ class HuckleberryDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Huckleber
         state = self.get_state(child_uid)
         return state.child_document if state is not None else None
 
-async def _async_close_api_firestore_clients(api: HuckleberryAPI) -> None:
+async def _async_close_api_firestore_clients(
+    api: HuckleberryAPI,
+    *,
+    listener_client: object | None = None,
+) -> None:
     """Close Firestore transports held by the API client.
 
     The upstream API stops listeners but leaves gRPC transports alive. In tests
@@ -1254,8 +1453,17 @@ async def _async_close_api_firestore_clients(api: HuckleberryAPI) -> None:
         if inspect.isawaitable(result):
             await result
 
-    await _async_close_transport(getattr(api, "_firestore_client", None))
-    await _async_close_transport(getattr(api, "_listener_client", None))
+    clients = (
+        getattr(api, "_firestore_client", None),
+        getattr(api, "_listener_client", None),
+        listener_client,
+    )
+    closed_ids: set[int] = set()
+    for client in clients:
+        if client is None or id(client) in closed_ids:
+            continue
+        closed_ids.add(id(client))
+        await _async_close_transport(client)
 
     if hasattr(api, "_firestore_client"):
         api._firestore_client = None

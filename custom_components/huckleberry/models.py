@@ -52,8 +52,6 @@ class HuckleberryChildProfile:
 
         if self.document.birthdate is not None:
             attributes["birthday"] = self.document.birthdate
-        if self.picture is not None:
-            attributes["picture"] = self.picture
         if self.document.gender is not None:
             attributes["gender"] = self.document.gender
         if self.color is not None:

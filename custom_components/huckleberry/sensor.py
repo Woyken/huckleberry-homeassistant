@@ -36,7 +36,7 @@ async def async_setup_entry(
     entry_data = cast(HuckleberryEntryData, hass.data[DOMAIN][entry.entry_id])
     coordinator = entry_data["coordinator"]
     entities: list[SensorEntity] = []
-    entities.extend(build_child_sensors(coordinator, entry_data["children"]))
+    entities.extend(build_child_sensors(coordinator, entry_data["children"], entry.entry_id))
     entities.extend(build_growth_sensors(coordinator, entry_data["children"]))
     entities.extend(build_medication_sensors(coordinator, entry_data["children"]))
     entities.extend(build_diaper_sensors(coordinator, entry_data["children"]))
