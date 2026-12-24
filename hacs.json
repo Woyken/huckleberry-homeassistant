@@ -1,7 +1,6 @@
 {
   "name": "Huckleberry Baby Tracker",
   "content_in_root": false,
-  "filename": "huckleberry.zip",
   "homeassistant": "2026.3.0",
   "render_readme": true
 }

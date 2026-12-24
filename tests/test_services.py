@@ -6,7 +6,8 @@ import voluptuous as vol
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
-from custom_components.huckleberry.const import DOMAIN
+from homeassistant.helpers import entity_registry as er
+from custom_components.huckleberry.const import DOMAIN, children_sensor_unique_id
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from huckleberry_api.firebase_types import (
@@ -43,7 +44,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "test_child_uid")},
+        identifiers={(DOMAIN, "child_1")},
         name="Test Child"
     )
 
@@ -51,32 +52,32 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
     await hass.services.async_call(
         DOMAIN, "start_sleep", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.start_sleep.assert_called_with("test_child_uid", start_time=None)
+    mock_huckleberry_api.start_sleep.assert_called_with("child_1", start_time=None)
 
     # Test pause_sleep
     await hass.services.async_call(
         DOMAIN, "pause_sleep", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.pause_sleep.assert_called_with("test_child_uid")
+    mock_huckleberry_api.pause_sleep.assert_called_with("child_1")
 
     # Test resume_sleep
     await hass.services.async_call(
         DOMAIN, "resume_sleep", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.resume_sleep.assert_called_with("test_child_uid")
+    mock_huckleberry_api.resume_sleep.assert_called_with("child_1")
 
     # Test cancel_sleep
     await hass.services.async_call(
         DOMAIN, "cancel_sleep", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.cancel_sleep.assert_called_with("test_child_uid")
+    mock_huckleberry_api.cancel_sleep.assert_called_with("child_1")
 
     # Test complete_sleep
     await hass.services.async_call(
         DOMAIN, "complete_sleep", {"device_id": device.id}, blocking=True
     )
     mock_huckleberry_api.complete_sleep.assert_called_with(
-        "test_child_uid", start_time=None, end_time=None, details=None
+        "child_1", start_time=None, end_time=None, details=None
     )
 
     # Test start_nursing (left)
@@ -84,7 +85,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "start_nursing", {"device_id": device.id, "side": "left"}, blocking=True
     )
     mock_huckleberry_api.start_nursing.assert_called_with(
-        "test_child_uid", "left", start_time=None
+        "child_1", "left", start_time=None
     )
 
     # Test start_nursing (right)
@@ -92,39 +93,39 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "start_nursing", {"device_id": device.id, "side": "right"}, blocking=True
     )
     mock_huckleberry_api.start_nursing.assert_called_with(
-        "test_child_uid", "right", start_time=None
+        "child_1", "right", start_time=None
     )
 
     # Test pause_nursing
     await hass.services.async_call(
         DOMAIN, "pause_nursing", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.pause_nursing.assert_called_with("test_child_uid")
+    mock_huckleberry_api.pause_nursing.assert_called_with("child_1")
 
     # Test resume_nursing
     await hass.services.async_call(
         DOMAIN, "resume_nursing", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.resume_nursing.assert_called_with("test_child_uid", None)
+    mock_huckleberry_api.resume_nursing.assert_called_with("child_1", None)
 
     # Test switch_nursing_side
     await hass.services.async_call(
         DOMAIN, "switch_nursing_side", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.switch_nursing_side.assert_called_with("test_child_uid")
+    mock_huckleberry_api.switch_nursing_side.assert_called_with("child_1")
 
     # Test cancel_nursing
     await hass.services.async_call(
         DOMAIN, "cancel_nursing", {"device_id": device.id}, blocking=True
     )
-    mock_huckleberry_api.cancel_nursing.assert_called_with("test_child_uid")
+    mock_huckleberry_api.cancel_nursing.assert_called_with("child_1")
 
     # Test complete_nursing
     await hass.services.async_call(
         DOMAIN, "complete_nursing", {"device_id": device.id}, blocking=True
     )
     mock_huckleberry_api.complete_nursing.assert_called_with(
-        "test_child_uid", start_time=None, end_time=None
+        "child_1", start_time=None, end_time=None
     )
 
     # Test log_diaper_pee
@@ -132,7 +133,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_diaper_pee", {"device_id": device.id, "pee_amount": "medium"}, blocking=True
     )
     mock_huckleberry_api.log_diaper.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="pee",
         pee_amount="medium",
@@ -145,7 +146,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_diaper_poo", {"device_id": device.id, "poo_amount": "big", "color": "brown", "consistency": "solid"}, blocking=True
     )
     mock_huckleberry_api.log_diaper.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="poo",
         poo_amount="big",
@@ -160,7 +161,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_diaper_both", {"device_id": device.id, "pee_amount": "little", "poo_amount": "medium"}, blocking=True
     )
     mock_huckleberry_api.log_diaper.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="both",
         pee_amount="little",
@@ -176,7 +177,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_diaper_dry", {"device_id": device.id}, blocking=True
     )
     mock_huckleberry_api.log_diaper.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="dry",
         diaper_rash=False,
@@ -188,7 +189,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_potty_pee", {"device_id": device.id, "pee_amount": "medium"}, blocking=True
     )
     mock_huckleberry_api.log_potty.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="pee",
         pee_amount="medium",
@@ -201,7 +202,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_potty_poo", {"device_id": device.id, "poo_amount": "big", "color": "brown", "consistency": "solid"}, blocking=True
     )
     mock_huckleberry_api.log_potty.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="poo",
         poo_amount="big",
@@ -216,7 +217,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_potty_both", {"device_id": device.id, "pee_amount": "little", "poo_amount": "medium"}, blocking=True
     )
     mock_huckleberry_api.log_potty.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="both",
         pee_amount="little",
@@ -232,7 +233,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_potty_dry", {"device_id": device.id}, blocking=True
     )
     mock_huckleberry_api.log_potty.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         mode="dry",
         how_it_happened="satButDry",
@@ -244,7 +245,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_growth", {"device_id": device.id, "weight": 10.5, "height": 75.0, "head": 45.0, "units": "metric"}, blocking=True
     )
     mock_huckleberry_api.log_growth.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         weight=10.5,
         height=75.0,
@@ -257,7 +258,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_temperature", {"device_id": device.id, "amount": 37.2}, blocking=True
     )
     mock_huckleberry_api.log_temperature.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         amount=37.2,
         units="C",
@@ -278,7 +279,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.log_temperature.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
         amount=99.1,
         units="F",
@@ -315,7 +316,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_bottle", {"device_id": device.id, "amount": 4.0, "bottle_type": "formula", "units": "oz"}, blocking=True
     )
     mock_huckleberry_api.log_bottle.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         amount=4.0,
         bottle_type="Formula",
@@ -328,7 +329,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         DOMAIN, "log_bottle", {"device_id": device.id, "amount": 120.0, "bottle_type": "Breast Milk", "units": "ml"}, blocking=True
     )
     mock_huckleberry_api.log_bottle.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         amount=120.0,
         bottle_type="Breast Milk",
@@ -350,7 +351,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.log_bottle.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
         amount=90.0,
         bottle_type="Formula",
@@ -366,7 +367,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.log_pump.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         total_amount=150.0,
         duration=900,
@@ -381,7 +382,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.log_activity.assert_called_with(
-        "test_child_uid",
+        "child_1",
         mode="tummyTime",
         start_time=ANY,
         duration=300.0,
@@ -396,7 +397,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.log_activity.assert_called_with(
-        "test_child_uid",
+        "child_1",
         mode="bath",
         start_time=ANY,
         duration=None,
@@ -411,7 +412,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.log_activity.assert_called_with(
-        "test_child_uid",
+        "child_1",
         mode="tummyTime",
         start_time=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
         duration=None,
@@ -453,7 +454,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     call_args = mock_huckleberry_api.log_solids.call_args
-    assert call_args.args == ("test_child_uid",)
+    assert call_args.args == ("child_1",)
     assert call_args.kwargs["notes"] == ""
     assert call_args.kwargs["reaction"] is None
     assert len(call_args.kwargs["foods"]) == 2
@@ -492,7 +493,7 @@ async def test_services(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.create_solids_custom_food.assert_called_once_with(
-        "test_child_uid", "Dragon Fruit"
+        "child_1", "Dragon Fruit"
     )
     call_args = mock_huckleberry_api.log_solids.call_args
     assert call_args.kwargs["notes"] == "Loved it"
@@ -533,7 +534,7 @@ async def test_log_medication(hass: HomeAssistant, mock_huckleberry_api):
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "test_child_uid")},
+        identifiers={(DOMAIN, "child_1")},
         name="Test Child",
     )
     mock_huckleberry_api.list_medicine_types.return_value = [
@@ -560,7 +561,7 @@ async def test_log_medication(hass: HomeAssistant, mock_huckleberry_api):
     )
     mock_huckleberry_api.create_medicine_type.assert_not_called()
     call_args = mock_huckleberry_api.log_medicine.call_args
-    assert call_args.args == ("test_child_uid",)
+    assert call_args.args == ("child_1",)
     assert call_args.kwargs["medicine_type"].id_ == "med_vitamin_d"
     assert call_args.kwargs["amount"] == 2.0
     assert call_args.kwargs["units"] == "drops"
@@ -575,7 +576,7 @@ async def test_log_medication(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     mock_huckleberry_api.create_medicine_type.assert_called_once_with(
-        "test_child_uid", "Paracetamol"
+        "child_1", "Paracetamol"
     )
     call_args = mock_huckleberry_api.log_medicine.call_args
     assert call_args.kwargs["medicine_type"].id_ == "med_paracetamol"
@@ -654,7 +655,7 @@ async def test_log_sleep(hass: HomeAssistant, mock_huckleberry_api):
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "test_child_uid")},
+        identifiers={(DOMAIN, "child_1")},
         name="Test Child"
     )
 
@@ -671,7 +672,7 @@ async def test_log_sleep(hass: HomeAssistant, mock_huckleberry_api):
         blocking=True,
     )
     call_args = mock_huckleberry_api.log_sleep.call_args
-    assert call_args.args == ("test_child_uid",)
+    assert call_args.args == ("child_1",)
     assert call_args.kwargs["start_time"] == datetime(2026, 8, 28, 10, 10, tzinfo=UTC)
     assert call_args.kwargs["end_time"] == datetime(2026, 8, 28, 11, 30, tzinfo=UTC)
     assert call_args.kwargs["details"] == FirebaseSleepDetails(notes="Daycare")
@@ -758,7 +759,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "test_child_uid")},
+        identifiers={(DOMAIN, "child_1")},
         name="Test Child"
     )
 
@@ -773,7 +774,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         blocking=True,
     )
     mock_huckleberry_api.start_sleep.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=datetime(2026, 8, 28, 10, 10, tzinfo=UTC),
     )
 
@@ -820,7 +821,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         blocking=True,
     )
     mock_huckleberry_api.complete_sleep.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=datetime(2026, 8, 28, 10, 10, tzinfo=UTC),
         end_time=datetime(2026, 8, 28, 11, 30, tzinfo=UTC),
         details=FirebaseSleepDetails(notes="Daycare"),
@@ -863,9 +864,9 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         },
         blocking=True,
     )
-    mock_huckleberry_api.get_sleep.assert_called_once_with("test_child_uid")
+    mock_huckleberry_api.get_sleep.assert_called_once_with("child_1")
     mock_huckleberry_api.complete_sleep.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=None,
         end_time=None,
         details=FirebaseSleepDetails(
@@ -887,7 +888,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         blocking=True,
     )
     call_args = mock_huckleberry_api.complete_sleep.call_args
-    assert call_args.args == ("test_child_uid",)
+    assert call_args.args == ("child_1",)
     assert call_args.kwargs["start_time"].astimezone(UTC) == datetime(
         2025, 10, 26, 0, 50, tzinfo=UTC
     )
@@ -907,7 +908,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         blocking=True,
     )
     mock_huckleberry_api.start_nursing.assert_called_with(
-        "test_child_uid",
+        "child_1",
         "right",
         start_time=datetime(2026, 8, 28, 10, 10, tzinfo=UTC),
     )
@@ -923,7 +924,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         blocking=True,
     )
     mock_huckleberry_api.complete_nursing.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=datetime(2026, 8, 28, 10, 10, tzinfo=UTC),
         end_time=datetime(2026, 8, 28, 10, 40, tzinfo=UTC),
     )
@@ -941,7 +942,7 @@ async def test_timer_times_and_bottle_notes(hass: HomeAssistant, mock_huckleberr
         blocking=True,
     )
     mock_huckleberry_api.log_bottle.assert_called_with(
-        "test_child_uid",
+        "child_1",
         start_time=ANY,
         amount=90.0,
         bottle_type="Formula",
@@ -972,7 +973,7 @@ async def test_event_start_times(hass: HomeAssistant, mock_huckleberry_api):
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "test_child_uid")},
+        identifiers={(DOMAIN, "child_1")},
         name="Test Child",
     )
 
@@ -1043,7 +1044,7 @@ async def test_event_start_time_uses_configured_time_zone(
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "test_child_uid")},
+        identifiers={(DOMAIN, "child_1")},
         name="Test Child",
     )
 
@@ -1062,3 +1063,144 @@ async def test_event_start_time_uses_configured_time_zone(
     )
 
     mock_huckleberry_api.log_diaper.assert_called_once()
+
+async def test_services_target_list_and_multiple_accounts(
+    hass: HomeAssistant,
+    mock_huckleberry_api,
+    mock_huckleberry_api_second_account,
+):
+    """Test target lists and per-entry service routing with two accounts."""
+    first_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="test_user_uid",
+        data={
+            CONF_EMAIL: "first@example.com",
+            CONF_PASSWORD: "test_password",
+        },
+    )
+    second_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="second_user_uid",
+        data={
+            CONF_EMAIL: "second@example.com",
+            CONF_PASSWORD: "test_password",
+        },
+    )
+    first_entry.add_to_hass(hass)
+    second_entry.add_to_hass(hass)
+
+    def _api_for_email(**kwargs):
+        if kwargs["email"] == "first@example.com":
+            return mock_huckleberry_api
+        return mock_huckleberry_api_second_account
+
+    with patch(
+        "custom_components.huckleberry.HuckleberryAPI",
+        side_effect=_api_for_email,
+    ):
+        assert await hass.config_entries.async_setup(first_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert first_entry.state.value == "loaded"
+    assert second_entry.state.value == "loaded"
+
+    entity_registry = er.async_get(hass)
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, children_sensor_unique_id(first_entry.entry_id)
+        )
+        is not None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, children_sensor_unique_id(second_entry.entry_id)
+        )
+        is not None
+    )
+
+    device_registry = dr.async_get(hass)
+    first_device = device_registry.async_get_device(
+        identifiers={(DOMAIN, "child_1")}
+    )
+    second_device = device_registry.async_get_device(
+        identifiers={(DOMAIN, "other_child")}
+    )
+    assert first_device is not None
+    assert second_device is not None
+
+    await hass.services.async_call(
+        DOMAIN,
+        "start_sleep",
+        target={"device_id": second_device.id},
+        blocking=True,
+    )
+    mock_huckleberry_api_second_account.start_sleep.assert_called_once_with(
+        "other_child", start_time=None
+    )
+    mock_huckleberry_api.start_sleep.assert_not_called()
+
+    await hass.services.async_call(
+        DOMAIN,
+        "pause_sleep",
+        {"device_id": [first_device.id]},
+        blocking=True,
+    )
+    mock_huckleberry_api.pause_sleep.assert_called_once_with("child_1")
+
+    await hass.services.async_call(
+        DOMAIN,
+        "start_sleep",
+        target={"device_id": [first_device.id]},
+        blocking=True,
+    )
+    mock_huckleberry_api.start_sleep.assert_called_once_with(
+        "child_1", start_time=None
+    )
+
+    assert await hass.config_entries.async_unload(second_entry.entry_id)
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "resume_sleep",
+            {"device_id": second_device.id},
+            blocking=True,
+        )
+
+
+async def test_service_rejects_entry_before_platform_setup_completes(
+    hass: HomeAssistant,
+    mock_huckleberry_api,
+):
+    """Test services do not use an entry while platform setup is incomplete."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="test_user_uid",
+        data={
+            CONF_EMAIL: "test@example.com",
+            CONF_PASSWORD: "test_password",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.huckleberry.HuckleberryAPI",
+        return_value=mock_huckleberry_api,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.data[DOMAIN][entry.entry_id]["ready"] is True
+    device = dr.async_get(hass).async_get_device(
+        identifiers={(DOMAIN, "child_1")}
+    )
+    assert device is not None
+
+    hass.data[DOMAIN][entry.entry_id]["ready"] = False
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "pause_sleep",
+            {"device_id": device.id},
+            blocking=True,
+        )

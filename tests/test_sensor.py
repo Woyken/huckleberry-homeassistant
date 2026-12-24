@@ -221,7 +221,7 @@ async def test_medication_sensor(hass: HomeAssistant, mock_huckleberry_api, mult
     assert sensor_state.attributes["notes"] == "Morning dose"
 
 
-async def test_entities_skip_blank_configuration_url(hass: HomeAssistant, mock_huckleberry_api):
+async def test_entities_setup_with_blank_child_picture(hass: HomeAssistant, mock_huckleberry_api):
     """Test entities are created when the child picture URL is blank."""
     mock_huckleberry_api.get_child.return_value = FirebaseChildDocument(
         childsName="Test Child",
