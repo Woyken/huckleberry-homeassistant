@@ -19,11 +19,15 @@ from ..entity import HuckleberryBaseEntity
 from ..models import HuckleberryChildProfile, children_sensor_attributes
 
 _LOGGER = logging.getLogger(__name__)
+_ALLOWED_PICTURE_HOSTS = frozenset(
+    {"firebasestorage.googleapis.com", "storage.googleapis.com"}
+)
 _IMAGE_TIMEOUT_SECONDS = 10
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
 def _valid_picture_url(value: str | None) -> str | None:
-    """Return a valid HTTP(S) picture URL or None."""
+    """Return a supported Huckleberry photo URL or None."""
     if not value:
         return None
 
@@ -32,7 +36,10 @@ def _valid_picture_url(value: str | None) -> str | None:
         return None
 
     parsed = urlparse(normalized)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in _ALLOWED_PICTURE_HOSTS
+    ):
         return None
 
     return normalized
@@ -186,9 +193,9 @@ class HuckleberryChildImage(HuckleberryBaseEntity, ImageEntity):
                     picture_url
                 ) as response:
                     response.raise_for_status()
-                    content = await response.read()
+                    content = await response.content.read(_MAX_IMAGE_BYTES + 1)
                     content_type = (
-                        response.headers.get("Content-Type", "image/jpeg")
+                        response.headers.get("Content-Type", "")
                         .split(";", 1)[0]
                         .strip()
                         .lower()
@@ -200,10 +207,18 @@ class HuckleberryChildImage(HuckleberryBaseEntity, ImageEntity):
             )
             return None
 
+        if picture_url != self._picture_url:
+            return None
+        if len(content) > _MAX_IMAGE_BYTES:
+            _LOGGER.warning("Huckleberry child picture exceeds size limit")
+            return None
         if not content_type.startswith("image/"):
-            content_type = "image/jpeg"
+            _LOGGER.warning(
+                "Huckleberry child picture has unsupported content type: %s",
+                content_type,
+            )
+            return None
 
-        if picture_url == self._picture_url:
-            self._attr_content_type = content_type
-            self._cached_image = Image(content=content, content_type=content_type)
+        self._attr_content_type = content_type
+        self._cached_image = Image(content=content, content_type=content_type)
         return content

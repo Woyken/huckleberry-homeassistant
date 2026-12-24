@@ -147,6 +147,7 @@ class HuckleberryEntryData(TypedDict):
     api: HuckleberryAPI
     coordinator: "HuckleberryDataUpdateCoordinator"
     children: list[HuckleberryChildProfile]
+    ready: bool
 
 
 async def _async_load_children(api: HuckleberryAPI) -> list[HuckleberryChildProfile]:
@@ -302,6 +303,7 @@ def _resolve_service_target(
         entry_data
         for entry_id in device.config_entries
         if (entry_data := domain_data.get(entry_id)) is not None
+        and entry_data.get("ready")
         and any(child.uid == child_uid for child in entry_data["children"])
     ]
     if len(matches) != 1:
@@ -1285,10 +1287,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "api": api,
         "coordinator": coordinator,
         "children": children,
+        "ready": False,
     }
     hass.data[DOMAIN][entry.entry_id] = entry_data
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+        raise
+    entry_data["ready"] = True
     return True
 
 

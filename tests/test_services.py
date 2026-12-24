@@ -1166,3 +1166,41 @@ async def test_services_target_list_and_multiple_accounts(
             {"device_id": second_device.id},
             blocking=True,
         )
+
+
+async def test_service_rejects_entry_before_platform_setup_completes(
+    hass: HomeAssistant,
+    mock_huckleberry_api,
+):
+    """Test services do not use an entry while platform setup is incomplete."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="test_user_uid",
+        data={
+            CONF_EMAIL: "test@example.com",
+            CONF_PASSWORD: "test_password",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.huckleberry.HuckleberryAPI",
+        return_value=mock_huckleberry_api,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.data[DOMAIN][entry.entry_id]["ready"] is True
+    device = dr.async_get(hass).async_get_device(
+        identifiers={(DOMAIN, "child_1")}
+    )
+    assert device is not None
+
+    hass.data[DOMAIN][entry.entry_id]["ready"] = False
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "pause_sleep",
+            {"device_id": device.id},
+            blocking=True,
+        )

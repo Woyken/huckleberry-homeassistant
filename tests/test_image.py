@@ -15,8 +15,8 @@ from huckleberry_api.firebase_types import (
     FirebaseUserDocument,
 )
 
-PHOTO_URL = "https://photos.example.com/child.jpg"
-NEW_PHOTO_URL = "https://photos.example.com/new-child.jpg"
+PHOTO_URL = "https://firebasestorage.googleapis.com/v0/b/simpleintervals.appspot.com/o/child.jpg?alt=media"
+NEW_PHOTO_URL = "https://firebasestorage.googleapis.com/v0/b/simpleintervals.appspot.com/o/new-child.jpg?alt=media"
 
 
 def _entry() -> MockConfigEntry:
@@ -251,3 +251,31 @@ async def test_reference_only_picture_survives_live_child_update(
 
     assert hass.states.get(image_entity_id).state != "unavailable"
     assert (await async_get_image(hass, image_entity_id)).content == b"reference-photo"
+
+
+async def test_child_image_rejects_unsupported_picture_host(
+    hass: HomeAssistant,
+    mock_huckleberry_api,
+):
+    """Test photos outside Huckleberry's Firebase Storage hosts are ignored."""
+    mock_huckleberry_api.get_child.side_effect = lambda child_uid: FirebaseChildDocument(
+        childsName="Test Child",
+        birthdate="2023-01-01",
+        gender="M",
+        picture="https://example.com/photo.jpg",
+    )
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.huckleberry.HuckleberryAPI",
+        return_value=mock_huckleberry_api,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    image_entity_id = er.async_get(hass).async_get_entity_id(
+        "image", DOMAIN, "child_1_picture"
+    )
+    assert image_entity_id is not None
+    assert hass.states.get(image_entity_id).state == "unavailable"
