@@ -49,8 +49,8 @@ This integration provides real-time baby tracking in Home Assistant by connectin
 
 ### Per Child:
 - **Sensors**:
-  - `sensor.{child_name}_sleep` - Sleep status (sleeping, paused, none)
-  - `sensor.{child_name}_nursing` - Nursing status (nursing, paused, none)
+  - `sensor.{child_name}_sleep` - Sleep status (active, paused, none)
+  - `sensor.{child_name}_nursing` - Nursing status (active, paused, none)
   - `sensor.{child_name}_pumping` - Pumping session status (active, paused, none)
   - `sensor.{child_name}_profile` - Child profile information
   - `sensor.{child_name}_growth` - Latest growth measurements
@@ -68,6 +68,9 @@ This integration provides real-time baby tracking in Home Assistant by connectin
 
 - **Calendar** (1):
   - `calendar.{child_name}_events` - All historical events (sleep, feeds, diapers, potty, health, pumping, activities)
+
+- **Image** (1):
+  - `image.{child_name}_picture` - Child profile photo, served through Home Assistant. Unavailable when no photo is set.
 
 ### Global:
 - `sensor.huckleberry_children` - Number of children
@@ -99,7 +102,7 @@ All services support device selection for easy use in automations:
 - `huckleberry.log_pump` - Log a pumping session with total amount and duration
 
 ### Solid Food Tracking
-- `huckleberry.log_solids` - Log a solid food meal with one or more foods, optional notes and reaction (LOVED/MEH/HATED/ALLERGIC)
+- `huckleberry.log_solids` - Log a solid food meal with one or more foods, optional notes and reaction (loved, meh, hated, allergic)
 
 ### Activity Tracking
 - `huckleberry.log_activity` - Log an activity session (bath, brushTeeth, indoorPlay, outdoorPlay, screenTime, skinToSkin, storyTime, tummyTime) with optional start time, duration and notes
@@ -143,8 +146,6 @@ entities:
 
 ## Example Automations
 
-See `automation_examples.yaml` for complete examples.
-
 ### Bedtime Notification
 ```yaml
 automation:
@@ -152,7 +153,7 @@ automation:
     trigger:
       - platform: state
         entity_id: sensor.baby_name_sleep
-        to: "sleeping"
+        to: "active"
     action:
       - service: notify.mobile_app
         data:
@@ -166,7 +167,7 @@ automation:
     trigger:
       - platform: state
         entity_id: sensor.baby_name_nursing
-        to: "nursing"
+        to: "active"
         for:
           minutes: 20
     action:
@@ -210,7 +211,7 @@ automation:
             - Banana
             - Yogurt
           notes: Lunch
-          reaction: LOVED
+          reaction: loved
 ```
 
 ### Log Pumping Session

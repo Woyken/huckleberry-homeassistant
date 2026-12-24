@@ -75,6 +75,13 @@
           "email": "Email",
           "password": "Password"
         }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Huckleberry",
+        "description": "Enter the new password for {email}.{error_details}",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -85,7 +92,9 @@
       "unknown": "Unexpected error occurred. Check the error details above."
     },
     "abort": {
-      "already_configured": "This Huckleberry account is already configured."
+      "already_configured": "This Huckleberry account is already configured.",
+      "reauth_successful": "Reauthentication was successful.",
+      "wrong_account": "These credentials belong to a different Huckleberry account."
     }
   },
   "services": {
@@ -707,6 +716,11 @@
         "name": "Events"
       }
     },
+    "image": {
+      "picture": {
+        "name": "Picture"
+      }
+    },
     "sensor": {
       "children": {
         "name": "Huckleberry Children",
@@ -734,9 +748,6 @@
           },
           "birthday": {
             "name": "Birthday"
-          },
-          "picture": {
-            "name": "Picture"
           },
           "gender": {
             "name": "Gender"

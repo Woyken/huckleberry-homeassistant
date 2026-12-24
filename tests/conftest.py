@@ -54,6 +54,10 @@ CHILD_DOCS_MULTI = {
     "child_2": _make_child_document("Second Child", "2023-06-15", "F"),
     "child_3": _make_child_document("Third Child", "2024-03-20", "M"),
 }
+OTHER_CHILD_REFS = [_make_child_ref("other_child")]
+OTHER_CHILD_DOCS = {
+    "other_child": _make_child_document("Other Child", "2024-01-01", "F"),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +69,8 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 def _build_mock_api(
     child_refs: list[FirebaseUserChildRef],
     child_docs: dict[str, FirebaseChildDocument],
+    *,
+    user_uid: str = "test_user_uid",
 ) -> MagicMock:
     """Build a mock HuckleberryAPI backed by async mocks."""
     mock = MagicMock()
@@ -140,7 +146,7 @@ def _build_mock_api(
     mock.list_pump_intervals = AsyncMock(return_value=[])
     mock.list_activity_intervals = AsyncMock(return_value=[])
 
-    mock.user_uid = "test_user_uid"
+    mock.user_uid = user_uid
 
     return mock
 
@@ -155,6 +161,12 @@ def mock_huckleberry_api():
 def mock_huckleberry_api_multiple_children():
     """Mock the Huckleberry API with multiple children."""
     return _build_mock_api(CHILD_REFS_MULTI, CHILD_DOCS_MULTI)
+
+
+@pytest.fixture
+def mock_huckleberry_api_second_account():
+    """Mock a second Huckleberry account with its own child."""
+    return _build_mock_api(OTHER_CHILD_REFS, OTHER_CHILD_DOCS, user_uid="second_user_uid")
 
 
 @pytest.fixture
