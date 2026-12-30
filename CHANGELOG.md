@@ -4,6 +4,17 @@ All notable changes to the Huckleberry integration are recorded in this file. Fr
 
 <!-- towncrier release notes start -->
 
+# Huckleberry 0.6.3 (2026-12-30)
+
+## Fixed
+
+- Update `huckleberry-api` to 0.5.3 so accounts with a legacy string `lastInsightRequest` from older Huckleberry app versions can complete setup and child listeners. (#128)
+
+## Other
+
+- #129
+
+
 # Huckleberry 0.6.2 (2026-12-05)
 
 ## Other
