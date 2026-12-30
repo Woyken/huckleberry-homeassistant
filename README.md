@@ -2,7 +2,7 @@
 
 Home Assistant integration for the Huckleberry baby tracking app.
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Woyken&repository=huckleberry-homeassistant&category=integration)
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Woyken&repository=huckleberry-homeassistant&category=integration)
 
 ## Overview
 
@@ -25,9 +25,9 @@ This integration provides real-time baby tracking in Home Assistant by connectin
 
 ## Installation
 
-### HACS / Marketplace (Recommended)
+### Marketplace (Recommended)
 
-1. Open **HACS** on Home Assistant 2026.10 or older, or go to **Settings** → **Marketplace** on Home Assistant 2026.11 or newer
+1. Go to **Settings** → **Marketplace**
 2. Search for "Huckleberry Baby Tracker"
 3. Click Install
 4. Restart Home Assistant
