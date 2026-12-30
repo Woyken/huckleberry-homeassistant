@@ -81,9 +81,16 @@ SERVICE_CHILD_SCHEMA: Final = vol.Schema(
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
+def _is_firebase_throttled(err: ClientResponseError) -> bool:
+    """Return True when Firebase reports temporary login throttling."""
+    return "TOO_MANY_ATTEMPTS_TRY_LATER" in (err.message or "")
+
+
 def _is_auth_error(err: Exception) -> bool:
     """Return True when the error means the stored credentials were rejected."""
     if isinstance(err, ClientResponseError):
+        if _is_firebase_throttled(err):
+            return False
         return err.status in (400, 401, 403)
     if isinstance(err, GoogleAPICallError):
         return err.code in (401, 403)
@@ -93,7 +100,11 @@ def _is_auth_error(err: Exception) -> bool:
 def _is_retryable_error(err: Exception) -> bool:
     """Return True when the error is worth retrying later."""
     if isinstance(err, ClientResponseError):
-        return err.status in (408, 429) or err.status >= 500
+        return (
+            _is_firebase_throttled(err)
+            or err.status in (408, 429)
+            or err.status >= 500
+        )
     if isinstance(err, GoogleAPICallError):
         return err.code in (408, 429, 500, 502, 503, 504)
     return isinstance(err, (TimeoutError, ClientError))

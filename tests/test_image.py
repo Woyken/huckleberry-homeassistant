@@ -9,6 +9,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.huckleberry.const import DOMAIN
+from custom_components.huckleberry.features.child import _async_read_limited
 from huckleberry_api.firebase_types import (
     FirebaseChildDocument,
     FirebaseUserChildRef,
@@ -279,3 +280,27 @@ async def test_child_image_rejects_unsupported_picture_host(
     )
     assert image_entity_id is not None
     assert hass.states.get(image_entity_id).state == "unavailable"
+
+
+class _ChunkedContent:
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = chunks
+
+    async def iter_chunked(self, size: int):
+        for chunk in self._chunks:
+            yield chunk
+
+
+async def test_read_limited_content_accumulates_streamed_chunks():
+    """Test a streamed body is read completely instead of stopping at one chunk."""
+    content = _ChunkedContent([b"first-", b"second-", b"third"])
+    assert await _async_read_limited(content) == b"first-second-third"
+
+
+async def test_read_limited_content_rejects_oversized_stream(monkeypatch):
+    """Test a streamed body exceeding the size limit is rejected."""
+    import custom_components.huckleberry.features.child as child_module
+
+    monkeypatch.setattr(child_module, "_MAX_IMAGE_BYTES", 10)
+    content = _ChunkedContent([b"123456", b"78901"])
+    assert await _async_read_limited(content) is None

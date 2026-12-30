@@ -5,7 +5,7 @@ import asyncio
 import logging
 from urllib.parse import urlparse
 
-from aiohttp import ClientError
+from aiohttp import ClientError, StreamReader
 from homeassistant.components.image import Image, ImageEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant, callback
@@ -43,6 +43,18 @@ def _valid_picture_url(value: str | None) -> str | None:
         return None
 
     return normalized
+
+
+async def _async_read_limited(content: StreamReader) -> bytes | None:
+    """Read a complete response body while enforcing the image size limit."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in content.iter_chunked(64 * 1024):
+        size += len(chunk)
+        if size > _MAX_IMAGE_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def build_child_sensors(
@@ -193,7 +205,7 @@ class HuckleberryChildImage(HuckleberryBaseEntity, ImageEntity):
                     picture_url
                 ) as response:
                     response.raise_for_status()
-                    content = await response.content.read(_MAX_IMAGE_BYTES + 1)
+                    content = await _async_read_limited(response.content)
                     content_type = (
                         response.headers.get("Content-Type", "")
                         .split(";", 1)[0]
@@ -209,7 +221,7 @@ class HuckleberryChildImage(HuckleberryBaseEntity, ImageEntity):
 
         if picture_url != self._picture_url:
             return None
-        if len(content) > _MAX_IMAGE_BYTES:
+        if content is None:
             _LOGGER.warning("Huckleberry child picture exceeds size limit")
             return None
         if not content_type.startswith("image/"):

@@ -38,7 +38,9 @@ async def test_setup_entry(hass: HomeAssistant, mock_huckleberry_api):
 
 
 
-def _client_response_error(status: int) -> aiohttp.ClientResponseError:
+def _client_response_error(
+    status: int, message: str = "Bad Request"
+) -> aiohttp.ClientResponseError:
     return aiohttp.ClientResponseError(
         request_info=aiohttp.RequestInfo(
             url="https://example.com",
@@ -48,7 +50,7 @@ def _client_response_error(status: int) -> aiohttp.ClientResponseError:
         ),
         history=(),
         status=status,
-        message="Bad Request",
+        message=message,
     )
 
 
@@ -229,3 +231,24 @@ async def test_coordinator_shutdown_closes_snapshot_listener_client(
     await coordinator.async_shutdown()
 
     close_transport.assert_awaited_once()
+
+
+async def test_setup_entry_throttled_login_retries(
+    hass: HomeAssistant, mock_huckleberry_api
+):
+    """Test Firebase login throttling is retried instead of starting reauth."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    mock_huckleberry_api.authenticate.side_effect = _client_response_error(
+        400,
+        'Authentication failed with HTTP 400 Bad Request: {"error":{"message":"TOO_MANY_ATTEMPTS_TRY_LATER"}}',
+    )
+
+    with patch(
+        "custom_components.huckleberry.HuckleberryAPI",
+        return_value=mock_huckleberry_api,
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    entry.async_cancel_retry_setup()
