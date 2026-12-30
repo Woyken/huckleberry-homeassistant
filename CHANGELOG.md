@@ -4,6 +4,13 @@ All notable changes to the Huckleberry integration are recorded in this file. Fr
 
 <!-- towncrier release notes start -->
 
+# Huckleberry 0.7.0 (2026-12-30)
+
+## Added
+
+- Add reauthentication, per-account service routing, and a child photo image entity, and stop exposing child photo URLs in entity attributes or device links. (#124)
+
+
 # Huckleberry 0.6.3 (2026-12-30)
 
 ## Fixed
