@@ -27,6 +27,8 @@ This integration provides real-time baby tracking in Home Assistant by connectin
 
 ### Marketplace (Recommended)
 
+Requires Home Assistant 2026.11 or newer.
+
 1. Go to **Settings** → **Marketplace**
 2. Search for "Huckleberry Baby Tracker"
 3. Click Install
