@@ -1746,7 +1746,7 @@ wheels = [
 
 [[package]]
 name = "huckleberry-api"
-version = "0.5.2"
+version = "0.5.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp", version = "3.11.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14.2'" },
@@ -1757,9 +1757,9 @@ dependencies = [
     { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14.2'" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d9/ea/d8e696232d0dc25525a7b3192728420b17758bf57668bca343dc4ab1fbae/huckleberry_api-0.5.2.tar.gz", hash = "sha256:f2b146cfc1b4ed5fc4a059c1e4d8c4a0c2bde0ba12aca43eba0346cd4a931e2c", size = 39060, upload-time = "2026-11-17T15:37:13.438Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8f/61/9679014e1958e72139e7c34cb7c8be64cfadb2b84dfbff892756ec00a5ea/huckleberry_api-0.5.3.tar.gz", hash = "sha256:764fbcfbb27ab6024d3ec81e1309e13f757564ae5b04441c515e40e4c4387aa9", size = 39512, upload-time = "2026-12-30T05:02:24.938Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8e/e7/711d756c8a2e021dbf74a08d45494a728d52cb2a206f739470a7b93f7535/huckleberry_api-0.5.2-py3-none-any.whl", hash = "sha256:92b9eb606fa3d9cb8a11652b420d2bbca1b3ab5364799b49bfbde4c3a0c9fa1d", size = 46244, upload-time = "2026-11-17T15:37:12.152Z" },
+    { url = "https://files.pythonhosted.org/packages/31/1b/ce20ed828ff279fea78ca0783385372d662ec245ccc3dd2e9aa0c63a2860/huckleberry_api-0.5.3-py3-none-any.whl", hash = "sha256:2a7cdfe16ec2ae10110d0b907d0324f9745a8d1af206a3fcc0e52f53544f8ee2", size = 46734, upload-time = "2026-12-30T05:02:23.777Z" },
 ]
 
 [[package]]
@@ -1783,7 +1783,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "huckleberry-api", specifier = "==0.5.2" }]
+requires-dist = [{ name = "huckleberry-api", specifier = "==0.5.3" }]
 
 [package.metadata.requires-dev]
 dev = [
